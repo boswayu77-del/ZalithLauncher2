@@ -18,11 +18,25 @@
 
 package com.movtery.zalithlauncher.ui.screens.content.home
 
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +44,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -39,6 +54,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -49,10 +65,13 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.res.painterResource
@@ -82,6 +101,8 @@ private sealed interface HomeCardOperation {
     /** 打开服务器卡片的设置对话框 */
     data class ServerCardSettings(val cardId: String) : HomeCardOperation
 }
+
+private val HomeEnterEasing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
 
 /**
  * 主页网格：系统卡片列 + 卡片网格库容器，
@@ -189,6 +210,13 @@ fun HomeGrid(
         }
     }
 
+    // Ruang ekstra saat mode atur, supaya kartu paling bawah tidak ketutupan toolbar
+    val barSpace by animateDpAsState(
+        targetValue = if (state.isAdjusting) 72.dp else 0.dp,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "adjustBarSpace"
+    )
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -211,14 +239,13 @@ fun HomeGrid(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 6.dp),
+                        .padding(top = 6.dp)
+                        .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow)),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    systemCards.forEach { systemCard ->
+                    systemCards.forEachIndexed { index, systemCard ->
                         key(systemCard.id) {
-                            Box(modifier = Modifier.padding(horizontal = 6.dp)) {
-                                systemCard.content()
-                            }
+                            StaggeredEntrance(index) { systemCard.content() }
                         }
                     }
                 }
@@ -236,6 +263,8 @@ fun HomeGrid(
                     )
                 },
             )
+
+            Spacer(Modifier.height(barSpace))
         }
         CardGridAutoScroll(
             state = state,
@@ -245,12 +274,16 @@ fun HomeGrid(
         //调整态底部操作栏
         AnimatedVisibility(
             visible = state.isAdjusting,
-            enter = fadeIn() + slideInVertically { it / 2 },
-            exit = fadeOut() + slideOutVertically { it / 2 },
+            enter = fadeIn(tween(180)) +
+                    slideInVertically(spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow)) { it } +
+                    scaleIn(spring(dampingRatio = 0.7f), initialScale = 0.85f),
+            exit = fadeOut(tween(140)) +
+                    slideOutVertically(tween(200)) { it } +
+                    scaleOut(tween(200), targetScale = 0.9f),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = 9.dp)
+                .padding(bottom = 4.dp)
         ) {
             AdjustingBar(
                 state = state,
@@ -265,6 +298,35 @@ fun HomeGrid(
         operation = operation,
         onChange = { operation = it }
     )
+}
+
+/** Kartu sistem muncul berurutan, sekali saja */
+@Composable
+private fun StaggeredEntrance(
+    index: Int,
+    content: @Composable () -> Unit
+) {
+    var played by rememberSaveable { mutableStateOf(false) }
+    val progress = remember { Animatable(if (played) 1f else 0f) }
+
+    LaunchedEffect(Unit) {
+        played = true
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(360, delayMillis = minOf(index, 5) * 60, easing = HomeEnterEasing)
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .padding(horizontal = 6.dp)
+            .graphicsLayer {
+                alpha = progress.value
+                translationY = (1f - progress.value) * 12.dp.toPx()
+            }
+    ) {
+        content()
+    }
 }
 
 @Composable
@@ -295,54 +357,100 @@ private fun AdjustingBar(
     val isServerCard = remember(state.cards, adjustingId) {
         state.cards.firstOrNull { it.id == adjustingId }?.type?.typeId == HomeCards.SERVER_CARD_TYPE_ID
     }
+    val hasSelection = adjustingId != null
+    val colors = MaterialTheme.colorScheme
 
     Surface(
-        modifier = Modifier.padding(all = 3.dp),
+        modifier = Modifier.padding(all = 8.dp),
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        shadowElevation = 3.dp
+        color = colors.surfaceContainerHighest,
+        contentColor = colors.onSurface,
+        shadowElevation = 6.dp
     ) {
         Row(
             modifier = Modifier.padding(all = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AnimatedVisibility(visible = isServerCard && adjustingId != null) {
-                IconButton(
-                    modifier = Modifier.size(34.dp),
-                    onClick = { adjustingId?.let(onShowSettings) }
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_settings_filled),
-                        contentDescription = stringResource(R.string.generic_setting)
+            AnimatedVisibility(visible = isServerCard && hasSelection) {
+                Row {
+                    BarButton(
+                        icon = R.drawable.ic_settings_filled,
+                        description = stringResource(R.string.generic_setting),
+                        container = colors.secondaryContainer,
+                        tint = colors.onSecondaryContainer,
+                        tilt = 60f,
+                        onClick = { adjustingId?.let(onShowSettings) }
                     )
+                    Spacer(Modifier.width(6.dp))
                 }
-                Spacer(Modifier.width(2.dp))
             }
 
-            IconButton(
-                modifier = Modifier.size(34.dp),
-                enabled = adjustingId != null,
+            BarButton(
+                icon = R.drawable.ic_delete_filled,
+                description = stringResource(R.string.generic_delete),
+                container = colors.errorContainer.copy(alpha = if (hasSelection) 1f else 0f),
+                tint = if (hasSelection) colors.onErrorContainer else colors.onSurface.copy(alpha = 0.38f),
+                enabled = hasSelection,
+                tilt = -14f,
                 onClick = { adjustingId?.let(state::removeCard) }
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_delete_filled),
-                    tint = MaterialTheme.colorScheme.error,
-                    contentDescription = stringResource(R.string.generic_delete)
-                )
-            }
+            )
 
-            Spacer(Modifier.width(2.dp))
+            // Jarak lebih lebar agar "hapus" tidak gampang tertukar dengan "selesai"
+            Spacer(Modifier.width(14.dp))
 
-            IconButton(
-                modifier = Modifier.size(34.dp),
+            BarButton(
+                icon = R.drawable.ic_check,
+                description = stringResource(R.string.generic_done),
+                container = colors.primary,
+                tint = colors.onPrimary,
                 onClick = { state.exitAdjusting() }
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_check),
-                    contentDescription = stringResource(R.string.generic_done)
-                )
-            }
+            )
         }
+    }
+}
+
+@Composable
+private fun BarButton(
+    @DrawableRes icon: Int,
+    description: String,
+    container: Color,
+    tint: Color,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    tilt: Float = 0f
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val press by animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium),
+        label = "barPress"
+    )
+    val background by animateColorAsState(container, label = "barContainer")
+    val foreground by animateColorAsState(tint, label = "barTint")
+
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier
+            .size(40.dp)
+            .graphicsLayer {
+                val scale = 1f - 0.12f * press
+                scaleX = scale
+                scaleY = scale
+            },
+        enabled = enabled,
+        colors = IconButtonDefaults.iconButtonColors(
+            containerColor = background,
+            contentColor = foreground,
+            disabledContainerColor = background,
+            disabledContentColor = foreground
+        ),
+        interactionSource = interactionSource
+    ) {
+        Icon(
+            modifier = Modifier.graphicsLayer { rotationZ = tilt * press },
+            painter = painterResource(icon),
+            contentDescription = description
+        )
     }
 }
