@@ -18,27 +18,30 @@
 
 package com.movtery.zalithlauncher.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.shape.CornerBasedShape
+import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardColors
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CardElevation
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -48,33 +51,55 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.UiComposable
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.movtery.zalithlauncher.setting.LauncherSettings
 import com.movtery.zalithlauncher.ui.screens.content.elements.backgroundGlass
 import com.movtery.zalithlauncher.ui.theme.cardColor
 import com.movtery.zalithlauncher.ui.theme.cardTitleColor
 import com.movtery.zalithlauncher.ui.theme.onCardColor
+import com.movtery.zalithlauncher.utils.animation.EaseOutFluent
+import com.movtery.zalithlauncher.utils.animation.EnterTranslateEasing
+import com.movtery.zalithlauncher.utils.animation.SwapTimeline
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-// Semua angka tampilan & gerak dikumpulkan di sini supaya gampang diatur
-private val BackgroundCardShape = RoundedCornerShape(16.dp)
-private const val CardLineAlpha = 0.08f
-private val CardEnterOffset = 8.dp
-private const val CardEnterMillis = 280
-private val CardEnterEasing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
-private const val CardPressedScale = 0.975f
-private val CardResizeSpring = spring(
-    dampingRatio = Spring.DampingRatioNoBouncy,
-    stiffness = Spring.StiffnessMediumLow,
-    visibilityThreshold = IntSize.VisibilityThreshold
-)
+/*
+ * Bahasa desain: "lempeng balok".
+ * - Kartu yang bisa ditekan punya bibir bawah tebal dan amblas saat ditekan.
+ * - Kartu informasi hanya punya bibir tipis. Jadi: tebal = bisa ditekan.
+ * - Sudut sempit (tumpukan pengaturan) membuka saat ditekan, item terpilih "lepas" dari tumpukan.
+ * - Semua durasi mengikuti pengaturan kecepatan animasi launcher.
+ */
+private val CardShape = RoundedCornerShape(12.dp)
+private val RaisedDepth = 3.dp
+private val FlatDepth = 1.dp
+private val PressedCorner = 14.dp
+private val EnterOffset = 14.dp
+private val LineWidth = 1.dp
+private const val PressMillis = 70
+private const val ColorMillis = 180
+private const val GrooveMillis = 420
+
+private fun shadeColor(dark: Boolean) = Color.Black.copy(alpha = if (dark) 0.30f else 0.14f)
+private fun highlightColor(dark: Boolean) = Color.White.copy(alpha = if (dark) 0.08f else 0.55f)
 
 @Composable
 private fun flatCardElevation() = CardDefaults.cardElevation(
@@ -86,43 +111,50 @@ private fun flatCardElevation() = CardDefaults.cardElevation(
     disabledElevation = 0.dp
 )
 
-/** Garis tepi tipis agar batas kartu tetap terbaca di atas background */
-@Composable
-private fun cardHairline() = BorderStroke(1.dp, onCardColor().copy(alpha = CardLineAlpha))
-
 /**
  * 背景卡片组件，
  * 使用方式与原本的[Card]无异，但[BackgroundCard]配置了更舒适的背景颜色
  *
- * @param animateEntrance animasi muncul sekali saat kartu pertama tampil
- * @param enterDelayMillis jeda sebelum muncul, untuk efek berurutan
+ * @param animateEntrance animasi masuk, sekali saja saat kartu pertama tampil
+ * @param enterDelayMillis jeda tambahan di luar antrean otomatis
+ * @param animateSize haluskan perubahan ukuran. Jangan dipakai kalau isinya sudah
+ * punya animasi buka/tutup sendiri (mis. ExpandableCard)
  */
 @Composable
 fun BackgroundCard(
     modifier: Modifier = Modifier,
     influencedByBackground: Boolean = true,
-    shape: Shape = BackgroundCardShape,
+    shape: Shape = CardShape,
     colors: CardColors = CardDefaults.cardColors(
         containerColor = cardColor(influencedByBackground),
         contentColor = onCardColor()
     ),
     elevation: CardElevation = flatCardElevation(),
     blur: Int = LauncherSettings.backgroundBlur.state,
-    border: BorderStroke? = cardHairline(),
+    border: BorderStroke? = null,
     animateEntrance: Boolean = true,
     enterDelayMillis: Int = 0,
+    animateSize: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val entrance = rememberCardEntrance(animateEntrance, enterDelayMillis)
+    val dark = colors.contentColor.luminance() > 0.5f
 
     Card(
-        modifier = modifier.cardMotion(entrance),
+        modifier = modifier
+            .cardMotion(entrance)
+            .slabEdges(
+                shape = shape,
+                dark = dark,
+                edgeColor = { shadeColor(dark) },
+                depth = { FlatDepth * entrance.value }
+            ),
         shape = shape,
         colors = colors,
         elevation = elevation,
         border = border,
     ) {
-        CardBody(blur, colors.containerColor, influencedByBackground, content)
+        CardBody(blur, colors.containerColor, influencedByBackground, animateSize, content)
     }
 }
 
@@ -130,13 +162,14 @@ fun BackgroundCard(
  * 背景卡片组件，
  * 使用方式与原本的[Card]无异，但[BackgroundCard]配置了更舒适的背景颜色
  *
- * Versi yang bisa diklik: mengecil sedikit saat ditekan, lalu membal halus.
+ * Versi yang bisa diklik: amblas seperti tombol fisik, sudutnya membuka,
+ * dan bibirnya menyala warna utama saat disorot mouse/kontroler.
  */
 @Composable
 fun BackgroundCard(
     modifier: Modifier = Modifier,
     influencedByBackground: Boolean = true,
-    shape: Shape = BackgroundCardShape,
+    shape: Shape = CardShape,
     colors: CardColors = CardDefaults.cardColors(
         containerColor = cardColor(influencedByBackground),
         contentColor = onCardColor(),
@@ -144,20 +177,53 @@ fun BackgroundCard(
     ),
     elevation: CardElevation = flatCardElevation(),
     blur: Int = LauncherSettings.backgroundBlur.state,
-    border: BorderStroke? = cardHairline(),
+    border: BorderStroke? = null,
     onClick: () -> Unit,
     enabled: Boolean = true,
     animateEntrance: Boolean = true,
     enterDelayMillis: Int = 0,
+    animateSize: Boolean = false,
     content: @Composable @UiComposable ColumnScope.() -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val entrance = rememberCardEntrance(animateEntrance, enterDelayMillis)
-    val pressScale = rememberPressScale(interactionSource)
+    val press = rememberPress(interactionSource)
+    val morphShape = remember(shape, press) {
+        if (shape is CornerBasedShape) MorphShape(shape, press) else shape
+    }
+    val dark = colors.contentColor.luminance() > 0.5f
+
+    val hovered by interactionSource.collectIsHoveredAsState()
+    val focused by interactionSource.collectIsFocusedAsState()
+    val edgeColor = animateColorAsState(
+        targetValue = if (enabled && (hovered || focused)) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            shadeColor(dark)
+        },
+        animationSpec = tween(SwapTimeline.time(ColorMillis)),
+        label = "cardEdge"
+    )
+    // Kartu nonaktif jadi rata, supaya tidak terlihat bisa ditekan
+    val restDepth = animateDpAsState(
+        targetValue = if (enabled) RaisedDepth else FlatDepth,
+        animationSpec = tween(SwapTimeline.time(ColorMillis)),
+        label = "cardDepth"
+    )
 
     Card(
-        modifier = modifier.cardMotion(entrance, pressScale),
-        shape = shape,
+        modifier = modifier
+            .cardMotion(entrance, press)
+            .slabEdges(
+                shape = morphShape,
+                dark = dark,
+                edgeColor = { edgeColor.value },
+                depth = {
+                    val rest = restDepth.value
+                    (rest - (rest - FlatDepth) * press.value) * entrance.value
+                }
+            ),
+        shape = morphShape,
         colors = colors,
         elevation = elevation,
         border = border,
@@ -165,13 +231,15 @@ fun BackgroundCard(
         enabled = enabled,
         interactionSource = interactionSource,
     ) {
-        CardBody(blur, colors.containerColor, influencedByBackground, content)
+        CardBody(blur, colors.containerColor, influencedByBackground, animateSize, content)
     }
 }
 
 /**
  * 适合在背景卡片组件顶部使用的标题栏Layout
  * @param alpha 组件背景颜色不透明度
+ *
+ * Pembatasnya berupa alur ukiran yang terbuka dari tengah.
  */
 @Composable
 fun CardTitleLayout(
@@ -187,12 +255,22 @@ fun CardTitleLayout(
     showDivider: Boolean = true,
     content: @Composable @UiComposable ColumnScope.() -> Unit
 ) {
-    // Pergantian tema / transparansi tidak lagi "loncat"
     val animatedColor by animateColorAsState(
         targetValue = color,
-        animationSpec = tween(durationMillis = 250),
+        animationSpec = tween(SwapTimeline.time(ColorMillis)),
         label = "cardTitleColor"
     )
+    val groove = remember { Animatable(0f) }
+    LaunchedEffect(showDivider) {
+        groove.animateTo(
+            targetValue = if (showDivider) 1f else 0f,
+            animationSpec = tween(
+                durationMillis = SwapTimeline.swapTime(GrooveMillis),
+                easing = EaseOutFluent(3)
+            )
+        )
+    }
+    val dark = contentColor.luminance() > 0.5f
 
     Column(
         modifier = modifier.fillMaxWidth()
@@ -203,36 +281,49 @@ fun CardTitleLayout(
             contentColor = contentColor,
         ) {
             Column(
-                modifier = Modifier.backgroundGlass(blur, animatedColor, influencedByBackground),
+                modifier = Modifier
+                    .backgroundGlass(blur, animatedColor, influencedByBackground)
+                    .groove(dark) { groove.value },
                 content = content
-            )
-        }
-        AnimatedVisibility(visible = showDivider) {
-            HorizontalDivider(
-                modifier = Modifier.fillMaxWidth(),
-                color = contentColor.copy(alpha = CardLineAlpha)
             )
         }
     }
 }
 
-/** Isi kartu: tinggi/lebarnya berubah dengan mulus saat konten bertambah atau berkurang */
 @Composable
 private fun CardBody(
     blur: Int,
     color: Color,
     influencedByBackground: Boolean,
+    animateSize: Boolean,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val base = if (animateSize) {
+        Modifier.animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))
+    } else {
+        Modifier
+    }
     Column(
-        modifier = Modifier
-            .animateContentSize(animationSpec = CardResizeSpring)
-            .backgroundGlass(blur, color, influencedByBackground),
+        modifier = base.backgroundGlass(blur, color, influencedByBackground),
         content = content
     )
 }
 
-/** Progres muncul 0f..1f, tidak diulang saat item di-scroll keluar lalu masuk lagi */
+/** Kartu yang tampil di frame yang sama antre satu per satu, tanpa diatur pemanggil */
+private object EntranceQueue {
+    private var frame = -1L
+    private var next = 0
+
+    fun claim(frameNanos: Long): Int {
+        if (frameNanos != frame) {
+            frame = frameNanos
+            next = 0
+        }
+        return next++
+    }
+}
+
+/** Progres linear 0f..1f, tidak diulang saat item di-scroll keluar lalu masuk lagi */
 @Composable
 private fun rememberCardEntrance(animate: Boolean, delayMillis: Int): State<Float> {
     var played by rememberSaveable { mutableStateOf(false) }
@@ -240,47 +331,141 @@ private fun rememberCardEntrance(animate: Boolean, delayMillis: Int): State<Floa
 
     LaunchedEffect(Unit) {
         played = true
-        progress.animateTo(1f, tween(CardEnterMillis, delayMillis, CardEnterEasing))
+        if (progress.value == 1f) return@LaunchedEffect
+
+        val order = withFrameNanos { EntranceQueue.claim(it) }
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(
+                durationMillis = SwapTimeline.swapTime(SwapTimeline.ENTER_ITEM),
+                delayMillis = SwapTimeline.enterStagger(order) +
+                        SwapTimeline.swapTime(delayMillis),
+                easing = LinearEasing
+            )
+        )
     }
     return progress.asState()
 }
 
-/** Skala saat ditekan. Ketukan yang sangat cepat pun tetap kelihatan animasinya */
+/** 0f = diam, 1f = ditekan penuh. Saat dilepas membal sedikit melewati 0f */
 @Composable
-private fun rememberPressScale(interactionSource: MutableInteractionSource): State<Float> {
-    val scale = remember { Animatable(1f) }
+private fun rememberPress(interactionSource: MutableInteractionSource): State<Float> {
+    val press = remember { Animatable(0f) }
 
     LaunchedEffect(interactionSource) {
-        var pressJob: Job? = null
+        var job: Job? = null
         interactionSource.interactions.collect { interaction ->
             when (interaction) {
                 is PressInteraction.Press -> {
-                    pressJob = launch { scale.animateTo(CardPressedScale, tween(90)) }
+                    job?.cancel()
+                    job = launch { press.animateTo(1f, tween(SwapTimeline.time(PressMillis))) }
                 }
 
                 is PressInteraction.Release, is PressInteraction.Cancel -> {
-                    val press = pressJob
-                    launch {
-                        press?.join()
-                        scale.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = 500f))
+                    val down = job
+                    job = launch {
+                        down?.join() // ketukan secepat apa pun tetap terlihat amblas
+                        val speed = SwapTimeline.speedScale()
+                        press.animateTo(
+                            targetValue = 0f,
+                            animationSpec = spring(
+                                dampingRatio = 0.45f,
+                                stiffness = 600f * speed * speed
+                            )
+                        )
                     }
                 }
             }
         }
     }
-    return scale.asState()
+    return press.asState()
 }
 
-/** Nilai animasi dibaca di graphicsLayer, jadi tidak memicu recomposition tiap frame */
+/** Dibaca di graphicsLayer, jadi tidak memicu recomposition tiap frame */
 private fun Modifier.cardMotion(
     entrance: State<Float>,
-    pressScale: State<Float>? = null
+    press: State<Float>? = null
 ): Modifier = graphicsLayer {
     val progress = entrance.value
-    alpha = progress
-    translationY = (1f - progress) * CardEnterOffset.toPx()
+    alpha = (progress * SwapTimeline.ENTER_ITEM / SwapTimeline.ENTER_ALPHA).coerceAtMost(1f)
 
-    val scale = pressScale?.value ?: 1f
-    scaleX = scale
-    scaleY = scale
+    // Kurva masuk yang sama dengan transisi layar launcher
+    val rise = (1f - EnterTranslateEasing.transform(progress)) * EnterOffset.toPx()
+    val sink = (press?.value ?: 0f) * (RaisedDepth - FlatDepth).toPx()
+    translationY = rise + sink
+}
+
+/** Garis terang di tepi atas dan bibir gelap di tepi bawah, mengikuti bentuk kartu */
+private fun Modifier.slabEdges(
+    shape: Shape,
+    dark: Boolean,
+    edgeColor: () -> Color,
+    depth: () -> Dp
+): Modifier = drawWithCache {
+    val full = Path()
+    val moved = Path()
+    val rim = Path()
+
+    onDrawWithContent {
+        drawContent()
+
+        val outline: Outline = shape.createOutline(size, layoutDirection, this)
+        full.reset()
+        full.addOutline(outline)
+
+        fun drawRim(shift: Float, color: Color) {
+            moved.reset()
+            moved.addPath(full, Offset(0f, shift))
+            rim.reset()
+            rim.op(full, moved, PathOperation.Difference)
+            drawPath(rim, color)
+        }
+
+        drawRim(LineWidth.toPx(), highlightColor(dark))
+        drawRim(-depth().toPx(), edgeColor())
+    }
+}
+
+/** Alur ukiran: satu garis gelap dan satu garis terang, tanpa menambah tinggi layout */
+private fun Modifier.groove(
+    dark: Boolean,
+    progress: () -> Float
+): Modifier = drawWithContent {
+    drawContent()
+
+    val width = size.width * progress()
+    if (width <= 0f) return@drawWithContent
+
+    val line = LineWidth.toPx()
+    val left = (size.width - width) / 2f
+    drawRect(shadeColor(dark), Offset(left, size.height - line * 2), Size(width, line))
+    drawRect(highlightColor(dark), Offset(left, size.height - line), Size(width, line))
+}
+
+/** Sudut yang lebih sempit dari [PressedCorner] membuka mengikuti tekanan */
+private class MorphShape(
+    private val base: CornerBasedShape,
+    private val press: State<Float>
+) : Shape {
+    override fun createOutline(
+        size: Size,
+        layoutDirection: LayoutDirection,
+        density: Density
+    ): Outline {
+        val amount = press.value.coerceIn(0f, 1f)
+        if (amount == 0f) return base.createOutline(size, layoutDirection, density)
+
+        val open = with(density) { PressedCorner.toPx() }
+        fun CornerSize.opened(): CornerSize {
+            val from = toPx(size, density)
+            return CornerSize(from + (maxOf(from, open) - from) * amount)
+        }
+
+        return base.copy(
+            topStart = base.topStart.opened(),
+            topEnd = base.topEnd.opened(),
+            bottomEnd = base.bottomEnd.opened(),
+            bottomStart = base.bottomStart.opened()
+        ).createOutline(size, layoutDirection, density)
+    }
 }
