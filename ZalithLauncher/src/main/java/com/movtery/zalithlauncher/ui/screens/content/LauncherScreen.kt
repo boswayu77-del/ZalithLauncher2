@@ -1,4 +1,4 @@
-﻿/*
+/*
  * Zalith Launcher 2
  * Copyright (C) 2025-2026 MovTery <movtery228@qq.com> and contributors
  *
@@ -18,6 +18,17 @@
 
 package com.movtery.zalithlauncher.ui.screens.content
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -65,7 +76,7 @@ import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
@@ -293,58 +304,6 @@ private fun ContentMenu(
 }
 
 @Composable
-private fun AccountAvatarRow(
-    modifier: Modifier = Modifier,
-    avatarSize: Dp = 48.dp,
-    placeholderSize: Dp = 40.dp,
-    textSpacer: Dp = 4.dp,
-    refreshKey: Any? = null,
-) {
-    val account0 by AccountsManager.currentAccountFlow.collectAsStateWithLifecycle()
-    val account = account0
-
-    Row(
-        modifier = modifier.padding(all = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        if (account != null) {
-            PlayerFace(
-                modifier = Modifier.padding(horizontal = 4.dp),
-                account = account,
-                avatarSize = avatarSize,
-                refreshKey = refreshKey
-            )
-        } else {
-            Icon(
-                modifier = Modifier
-                    .padding(start = 8.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)
-                    .size(placeholderSize),
-                painter = painterResource(R.drawable.ic_add),
-                contentDescription = null
-            )
-        }
-
-        Column(
-            horizontalAlignment = Alignment.Start,
-            verticalArrangement = Arrangement.spacedBy(textSpacer)
-        ) {
-            Text(
-                text = account?.username ?: stringResource(R.string.account_add_new_account),
-                maxLines = 1,
-                style = MaterialTheme.typography.titleSmall
-            )
-            if (account != null) {
-                Text(
-                    text = getAccountTypeName(account),
-                    style = MaterialTheme.typography.labelSmall
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun VersionListMenu(
     show: Boolean,
     versions: List<Version>,
@@ -404,113 +363,6 @@ private fun VersionListMenu(
 }
 
 @Composable
-private fun Modifier.versionLayout(
-    swapToVersionManage: () -> Unit,
-    requestOpenVersionList: () -> Unit,
-) = this
-    .actionMenuDragExclusion()
-    .combinedClickable(
-        role = Role.Button,
-        onClick = swapToVersionManage,
-        onLongClick = requestOpenVersionList,
-    )
-
-
-@Composable
-private fun VersionsContent(
-    version: Version?,
-    onLaunchGame: (Version?) -> Unit,
-    toVersionManageScreen: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier.height(IntrinsicSize.Max),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        var showList by remember { mutableStateOf(false) }
-        var versionManagerRow by remember { mutableStateOf<LayoutCoordinates?>(null) }
-
-        if (version == null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .fillMaxHeight()
-                    .clickable(onClick = toVersionManageScreen)
-                    .padding(all = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                MarqueeText(
-                    modifier = Modifier.weight(1f),
-                    text = stringResource(R.string.versions_manage_no_versions),
-                    style = MaterialTheme.typography.labelMedium,
-                )
-
-                Icon(
-                    painter = painterResource(R.drawable.ic_arrow_right_rounded),
-                    contentDescription = stringResource(R.string.versions_manage_install_new)
-                )
-            }
-        } else {
-            val versions by VersionsManager.versions.collectAsStateWithLifecycle()
-
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                // 版本列表
-                VersionListMenu(
-                    show = showList,
-                    versions = versions,
-                    menuAnchor = versionManagerRow,
-                    version = version,
-                    onLaunchGame = onLaunchGame,
-                    onDismissRequest = { showList = false },
-                )
-
-                // 版本名称/描述
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .versionLayout(
-                            swapToVersionManage = toVersionManageScreen,
-                            requestOpenVersionList = { showList = versions.isNotEmpty() }
-                        )
-                        .padding(horizontal = 8.dp, vertical = 12.dp)
-                        .onGloballyPositioned { coordinates ->
-                            versionManagerRow = coordinates
-                        }
-                ) {
-                    MarqueeText(
-                        text = version.getVersionName(),
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                    if (version.isValid()) {
-                        MarqueeText(
-                            text = version.getVersionSummary(),
-                            style = MaterialTheme.typography.labelSmall,
-                        )
-                    }
-                }
-            }
-
-            // 启动游戏按钮
-            ScalingIconButton(
-                modifier = Modifier.padding(end = 8.dp),
-                onClick = {
-                    onLaunchGame(null)
-                }
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_play_arrow_filled),
-                    contentDescription = stringResource(R.string.main_launch_game),
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun PetModelContent(
     dockedSide: ActionMenuSide,
     modifier: Modifier = Modifier,
@@ -562,156 +414,6 @@ private fun PetModelContent(
 }
 
 @Composable
-private fun ActionMenuContent(
-    modifier: Modifier = Modifier,
-    dockedSide: ActionMenuSide,
-    onLaunchGame: (Version?) -> Unit,
-    toAccountManageScreen: () -> Unit,
-    toVersionManageScreen: () -> Unit,
-    toVersionSettingsScreen: () -> Unit,
-) {
-    ConstraintLayout(
-        modifier = Modifier
-            .actionMenuDragAnchor()
-            .guideNode(
-                key = GuideKeys.Main.Step.CardDrag,
-                holeShape = MaterialTheme.shapes.extraLarge,
-            )
-            .then(modifier)
-    ) {
-        val (versionLayout, petModel) = createRefs()
-
-        PetModelContent(
-            modifier = Modifier
-                .fillMaxWidth()
-                .constrainAs(petModel) {
-                    start.linkTo(parent.start)
-                    end.linkTo(parent.end)
-                    top.linkTo(parent.top)
-                    bottom.linkTo(anchor = versionLayout.top)
-                    height = Dimension.fillToConstraints
-                },
-            dockedSide = dockedSide,
-        )
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .constrainAs(versionLayout) {
-                    bottom.linkTo(anchor = parent.bottom)
-                },
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            val accShape = rememberSettingsCardShape(CardPosition.Top)
-            val bottomShape = rememberSettingsCardShape(CardPosition.Bottom)
-
-            BackgroundCard(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .guideNode(
-                        key = GuideKeys.Main.Step.Account,
-                        holeShape = accShape,
-                        preferSide = GuideSide.Below
-                    ),
-                shape = accShape,
-                onClick = toAccountManageScreen,
-            ) {
-                AccountAvatarRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    avatarSize = 38.dp,
-                    placeholderSize = 34.dp,
-                    textSpacer = 0.dp,
-                )
-            }
-
-            val isRefreshing by VersionsManager.isRefreshing.collectAsStateWithLifecycle()
-            val version0 by VersionsManager.currentVersion.collectAsStateWithLifecycle()
-            val version = version0
-
-            Row(
-                modifier = Modifier
-                    .height(IntrinsicSize.Min)
-                    .fillMaxWidth()
-                    .guideNode(
-                        key = GuideKeys.Main.Step.VersionList,
-                        holeShape = bottomShape,
-                        preferSide = GuideSide.Above,
-                    )
-                    .alpha(
-                        if (LocalGuideStep.current == GuideKeys.Main.Step.VersionList) 0f else 1f
-                    ),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                if (isRefreshing) {
-                    BackgroundCard(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = bottomShape,
-                    ) {
-                        LinearProgressIndicator(
-                            modifier = Modifier
-                                .padding(horizontal = 16.dp, vertical = 26.dp)
-                                .fillMaxWidth()
-                        )
-                    }
-                } else {
-                    // 版本图标
-                    version?.let {
-                        BackgroundCard(
-                            modifier = Modifier.fillMaxHeight(),
-                            shape = rememberSettingsCardShape(CardPosition.BottomStart),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxHeight()
-                                    .clickable(onClick = toVersionSettingsScreen)
-                                    .padding(start = 12.dp, end = 8.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                CutoutBox(
-                                    modifier = Modifier.size(38.dp),
-                                    cutoutRadius = 20.dp,
-                                    overlayAlignment = Alignment.BottomEnd,
-                                    overlay = {
-                                        Icon(
-                                            modifier = Modifier.size(16.dp),
-                                            painter = painterResource(R.drawable.ic_settings_filled),
-                                            contentDescription = stringResource(R.string.versions_manage_settings)
-                                        )
-                                    }
-                                ) {
-                                    VersionIconImage(
-                                        modifier = Modifier.fillMaxSize(),
-                                        version = version,
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    BackgroundCard(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight(),
-                        shape = if (version == null) {
-                            bottomShape
-                        } else {
-                            rememberSettingsCardShape(CardPosition.BottomEnd)
-                        },
-                    ) {
-                        VersionsContent(
-                            modifier = Modifier.fillMaxWidth(),
-                            version = version,
-                            onLaunchGame = onLaunchGame,
-                            toVersionManageScreen = toVersionManageScreen,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun ActionMenu(
     isVisible: Boolean,
     dockedSide: ActionMenuSide,
@@ -739,4 +441,328 @@ private fun ActionMenu(
         toVersionManageScreen = toVersionManageScreen,
         toVersionSettingsScreen = toVersionSettingsScreen,
     )
+}
+
+@Composable
+private fun ActionMenuContent(
+    modifier: Modifier = Modifier,
+    dockedSide: ActionMenuSide,
+    onLaunchGame: (Version?) -> Unit,
+    toAccountManageScreen: () -> Unit,
+    toVersionManageScreen: () -> Unit,
+    toVersionSettingsScreen: () -> Unit,
+) {
+    ConstraintLayout(
+        modifier = Modifier
+            .actionMenuDragAnchor()
+            .guideNode(
+                key = GuideKeys.Main.Step.CardDrag,
+                holeShape = MaterialTheme.shapes.extraLarge,
+            )
+            .then(modifier)
+    ) {
+        val (bottomPanel, petModel) = createRefs()
+
+        PetModelContent(
+            modifier = Modifier
+                .fillMaxWidth()
+                .constrainAs(petModel) {
+                    start.linkTo(parent.start)
+                    end.linkTo(parent.end)
+                    top.linkTo(parent.top)
+                    bottom.linkTo(anchor = bottomPanel.top)
+                    height = Dimension.fillToConstraints
+                },
+            dockedSide = dockedSide,
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .constrainAs(bottomPanel) {
+                    bottom.linkTo(anchor = parent.bottom)
+                },
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            val accShape = rememberSettingsCardShape(CardPosition.Top)
+            val bottomShape = rememberSettingsCardShape(CardPosition.Bottom)
+
+            BackgroundCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .guideNode(
+                        key = GuideKeys.Main.Step.Account,
+                        holeShape = accShape,
+                        preferSide = GuideSide.Below
+                    ),
+                shape = accShape,
+                onClick = toAccountManageScreen,
+            ) {
+                AccountAvatarRow(modifier = Modifier.fillMaxWidth())
+            }
+
+            val isRefreshing by VersionsManager.isRefreshing.collectAsStateWithLifecycle()
+            val currentVersion by VersionsManager.currentVersion.collectAsStateWithLifecycle()
+            val version = currentVersion
+
+            AnimatedContent(
+                targetState = isRefreshing,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .guideNode(
+                        key = GuideKeys.Main.Step.VersionList,
+                        holeShape = bottomShape,
+                        preferSide = GuideSide.Above,
+                    )
+                    .alpha(
+                        if (LocalGuideStep.current == GuideKeys.Main.Step.VersionList) 0f else 1f
+                    ),
+                transitionSpec = {
+                    fadeIn(tween(220)) togetherWith fadeOut(tween(120)) using
+                            SizeTransform(clip = false)
+                },
+                label = "versionState"
+            ) { refreshing ->
+                if (refreshing) {
+                    BackgroundCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = bottomShape,
+                    ) {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .padding(horizontal = 16.dp, vertical = 30.dp)
+                                .fillMaxWidth()
+                        )
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .height(IntrinsicSize.Min)
+                            .fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        version?.let { current ->
+                            BackgroundCard(
+                                modifier = Modifier.fillMaxHeight(),
+                                shape = rememberSettingsCardShape(CardPosition.BottomStart),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .clickable(onClick = toVersionSettingsScreen)
+                                        .padding(start = 12.dp, end = 10.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CutoutBox(
+                                        modifier = Modifier.size(40.dp),
+                                        cutoutRadius = 20.dp,
+                                        overlayAlignment = Alignment.BottomEnd,
+                                        overlay = {
+                                            Icon(
+                                                modifier = Modifier.size(16.dp),
+                                                painter = painterResource(R.drawable.ic_settings_filled),
+                                                contentDescription = stringResource(R.string.versions_manage_settings)
+                                            )
+                                        }
+                                    ) {
+                                        Crossfade(
+                                            targetState = current,
+                                            animationSpec = tween(250),
+                                            label = "versionIcon"
+                                        ) { shown ->
+                                            VersionIconImage(
+                                                modifier = Modifier.fillMaxSize(),
+                                                version = shown,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        BackgroundCard(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                            shape = if (version == null) {
+                                bottomShape
+                            } else {
+                                rememberSettingsCardShape(CardPosition.BottomEnd)
+                            },
+                        ) {
+                            VersionsContent(
+                                modifier = Modifier.fillMaxWidth(),
+                                version = version,
+                                onLaunchGame = onLaunchGame,
+                                toVersionManageScreen = toVersionManageScreen,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Isi lama geser ke atas, isi baru menyusul dari bawah */
+private fun <T> AnimatedContentTransitionScope<T>.panelSwap(): ContentTransform =
+    (fadeIn(tween(220, delayMillis = 60)) + slideInVertically(tween(280)) { it / 3 }) togetherWith
+            (fadeOut(tween(90)) + slideOutVertically(tween(180)) { -it / 3 }) using
+            SizeTransform(clip = false)
+
+@Composable
+private fun AccountAvatarRow(modifier: Modifier = Modifier) {
+    val account by AccountsManager.currentAccountFlow.collectAsStateWithLifecycle()
+
+    Row(
+        modifier = modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        AnimatedContent(
+            targetState = account,
+            modifier = Modifier.weight(1f),
+            transitionSpec = { panelSwap() },
+            contentKey = { it?.username },
+            label = "account"
+        ) { shown ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (shown != null) {
+                    PlayerFace(account = shown, avatarSize = 40.dp, refreshKey = null)
+                } else {
+                    Icon(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .padding(6.dp),
+                        painter = painterResource(R.drawable.ic_add),
+                        contentDescription = null
+                    )
+                }
+
+                Column {
+                    Text(
+                        text = shown?.username ?: stringResource(R.string.account_add_new_account),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    if (shown != null) {
+                        Text(
+                            text = getAccountTypeName(shown),
+                            maxLines = 1,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.alpha(0.7f)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Penanda bahwa kartu ini bisa diketuk
+        Icon(
+            modifier = Modifier
+                .size(20.dp)
+                .alpha(0.6f),
+            painter = painterResource(R.drawable.ic_arrow_right_rounded),
+            contentDescription = null
+        )
+    }
+}
+
+@Composable
+private fun VersionsContent(
+    version: Version?,
+    onLaunchGame: (Version?) -> Unit,
+    toVersionManageScreen: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier.height(IntrinsicSize.Max),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        var showList by remember { mutableStateOf(false) }
+        var anchor by remember { mutableStateOf<LayoutCoordinates?>(null) }
+
+        if (version == null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight()
+                    .clickable(onClick = toVersionManageScreen)
+                    .padding(all = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                MarqueeText(
+                    modifier = Modifier.weight(1f),
+                    text = stringResource(R.string.versions_manage_no_versions),
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                Icon(
+                    painter = painterResource(R.drawable.ic_arrow_right_rounded),
+                    contentDescription = stringResource(R.string.versions_manage_install_new)
+                )
+            }
+        } else {
+            val versions by VersionsManager.versions.collectAsStateWithLifecycle()
+
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                VersionListMenu(
+                    show = showList,
+                    versions = versions,
+                    menuAnchor = anchor,
+                    version = version,
+                    onLaunchGame = onLaunchGame,
+                    onDismissRequest = { showList = false },
+                )
+
+                AnimatedContent<Version>(
+                    targetState = version,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .actionMenuDragExclusion()
+                        .combinedClickable(
+                            role = Role.Button,
+                            onClick = toVersionManageScreen,
+                            onLongClick = { showList = versions.isNotEmpty() },
+                        )
+                        .padding(horizontal = 12.dp, vertical = 12.dp)
+                        .onGloballyPositioned { anchor = it },
+                    transitionSpec = { panelSwap() },
+                    contentAlignment = Alignment.CenterStart,
+                    contentKey = { it.getVersionName() },
+                    label = "version"
+                ) { shown ->
+                    Column {
+                        MarqueeText(
+                            text = shown.getVersionName(),
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        if (shown.isValid()) {
+                            MarqueeText(
+                                text = shown.getVersionSummary(),
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                    }
+                }
+            }
+
+            ScalingIconButton(
+                modifier = Modifier.padding(end = 10.dp),
+                size = 44.dp,
+                onClick = { onLaunchGame(null) }
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_play_arrow_filled),
+                    contentDescription = stringResource(R.string.main_launch_game),
+                )
+            }
+        }
+    }
 }
